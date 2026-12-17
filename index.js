@@ -87,7 +87,10 @@ class Ping{
 
 		// Toolbox timers: stopped by Toolbox when the mod unloads or you leave the game
 		const start_timer = () => my_info['timer'] = mod.setTimeout(ping_server, 6000);
-		const clear_timeout = () => mod.clearTimeout(my_info['timer']);
+		// a block, not "() => mod.clearTimeout(...)": mod.clearTimeout returns false for a timer that isn't running, and a
+		// raw hook that returns false BLOCKS the packet. Used as the S_LOAD_TOPO hook, that kept the game on the loading
+		// screen forever (§216, 2026-12-17).
+		const clear_timeout = () => { mod.clearTimeout(my_info['timer']); };
 
 		const ping_server = () => {
 			clear_timeout();
