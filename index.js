@@ -5,6 +5,9 @@
 const user_config = require('./config.json');
 const spawn = require('child_process').spawn;
 
+// how many measurements are kept (the lowest is used); at least 1 (2026-12-17: a bad value made the ping Infinity)
+const cacheSize = () => Math.max(1, Math.floor(Number(user_config['maxPingCacheSize'])) || 1);
+
 class Ping{
 	constructor(mod) {
 		this._faked = { stage: {}, end: {} };
@@ -13,6 +16,7 @@ class Ping{
 		this.ping = 0;
 		this.jitter = 0;
 		this._skill_cache = null;
+		this._stopping = false;
 		this.mod = mod;
 
 		this.setup();
@@ -38,7 +42,7 @@ class Ping{
 			}
 			const max = Math.max.apply(null, this._ping_array);
 			const min = Math.min.apply(null, this._ping_array);
-			
+
 			let avg = 0;
 			for(const x of this._ping_array) avg += x;
 			avg = Math.floor(avg / this._ping_array.length);
@@ -57,6 +61,16 @@ class Ping{
 		else this.setup_listener();
 	}
 
+	// in the game and not on a loading screen (a ping request is only sent then)
+	in_game = () => {
+		try {
+			const { game } = this.mod;
+			return !!game && game.isIngame && !game.isInLoadingScreen;
+		}catch(e) {
+			return false;
+		}
+	}
+
 	setup_old_ping_detection = (force_start=false) => {
 		if(this._old_method_init) return;
 		this._old_method_init = true;
@@ -71,8 +85,9 @@ class Ping{
 		};
 		this._my_info = my_info;
 
-		const start_timer = () => my_info['timer'] = setTimeout(ping_server, 6000);
-		const clear_timeout = () => clearTimeout(my_info['timer']);
+		// Toolbox timers: stopped by Toolbox when the mod unloads or you leave the game
+		const start_timer = () => my_info['timer'] = mod.setTimeout(ping_server, 6000);
+		const clear_timeout = () => mod.clearTimeout(my_info['timer']);
 
 		const ping_server = () => {
 			clear_timeout();
@@ -99,12 +114,12 @@ class Ping{
 		// fake ping response from server
 		mod.hook('C_REQUEST_GAMESTAT_PING', 'raw', {order: 100, filter: {fake: null}}, (code, data, incoming, fake)=> {
 			if(!fake) {
-				setTimeout(()=> {
+				mod.setTimeout(()=> {
 					mod.send('S_RESPONSE_GAMESTAT_PONG', 1, {});
 				}, this.ping);
 				return false;
 			}
-			
+
 		});
 
 		// remember every request that really goes to the server (last hook, so nothing blocks it after us)
@@ -126,43 +141,82 @@ class Ping{
 			return false;
 		});
 
-		if(force_start) {
-			if(!user_config['usingVPN']) this.destructor();
-			ping_server();
-		}
+		if(force_start && !user_config['usingVPN']) this.stop_listener();
+		// loaded (or switched over) while already in the game: no S_SPAWN_ME is coming, so measure now
+		if(this.in_game()) ping_server();
 	}
 
 	setup_listener = () => {
 		const { mod } = this;
 
-		const arr = [process.pid.toString(), user_config['pingRenewTimer'].toString(), mod.dispatch.connection.serverConnection.remoteAddress];
-		// console.log(arr.join(" "));
-		this.ping_checker = spawn(__dirname+'\\ConnectionStats.exe', arr);
+		this._listener_buffer = '';
+		try {
+			const address = mod.dispatch.connection.serverConnection.remoteAddress;
+			if(!address) throw new Error('no server address');
+			const arr = [process.pid.toString(), String(user_config['pingRenewTimer']), address];
+			// console.log(arr.join(" "));
+			this.ping_checker = spawn(__dirname+'\\ConnectionStats.exe', arr);
+		}catch(e) {
+			this.listener_failed(e);
+			return;
+		}
 
-		this.ping_checker.stdout.on('data', this.listener_response.bind(this));
+		const checker = this.ping_checker;
+		// the program could not be started (missing, blocked by an antivirus, ...)
+		checker.on('error', (e)=> this.listener_failed(e));
+		// the program stopped by itself: the ping would freeze at its last value
+		checker.on('exit', (code)=> {
+			if(!this._stopping && this.ping_checker === checker) this.listener_failed(new Error('ConnectionStats.exe stopped (exit code ' + code + ')'));
+		});
+		if(checker.stdout) checker.stdout.on('data', this.listener_response.bind(this));
+	}
+
+	// ConnectionStats.exe can't measure: use the ping requests through the game server instead
+	listener_failed = (e) => {
+		if(this._stopping || this._old_method_init) return;
+		try {
+			this.mod.warn('ConnectionStats.exe can\'t measure your ping (' + (e && e.message || e) + '); measuring with ping requests through the game server instead.');
+		}catch(_) {}
+		this.setup_old_ping_detection(true);
+	}
+
+	stop_listener = () => {
+		const checker = this.ping_checker;
+		this.ping_checker = null;
+		if(!checker) return;
+		try {
+			checker.kill();
+		}catch(e) {}
 	}
 
 	listener_response = (data) => {
 		if(data == null) return;
-		// Data format: current_ping, min_ping, scuffed_jitter_algorithm
-		data = data.toString();
+		// Data format, one line per measurement: current_ping, min_ping, scuffed_jitter_algorithm
+		// Output can arrive split or joined, so only whole lines are read.
+		const lines = (this._listener_buffer + data.toString()).split(/\r?\n/);
+		this._listener_buffer = lines.pop().slice(-200);
 
-		const arr = data.split(',');
-		const current_ping = arr[0];
-		const min_ping = arr[1];
+		for(const line of lines) {
+			const arr = line.split(',');
+			const current_ping = Number(arr[0]);
+			const min_ping = Number(arr[1]);
 
-		// Check if it's an invalid data entry
-		if(min_ping <= 0 || current_ping >= 50000) return;
+			// Check if it's an invalid data entry
+			if(arr.length < 2 || !Number.isFinite(current_ping) || !Number.isFinite(min_ping) || min_ping <= 0 || current_ping >= 50000) continue;
 
-		this.add_ping_result(Number(current_ping));
+			this.add_ping_result(current_ping);
+		}
 	}
 
 	add_ping_result = (ping) => {
-		// Add data to the array
-		this._ping_array.push(Number(ping));
+		ping = Number(ping);
+		if(!Number.isFinite(ping) || ping < 0) return;
 
-		// Reduce the array if it's over the max size
-		if(this._ping_array.length >= user_config['maxPingCacheSize']) this._ping_array.shift();
+		// Add data to the array
+		this._ping_array.push(ping);
+
+		// Keep at most maxPingCacheSize measurements
+		while(this._ping_array.length > cacheSize()) this._ping_array.shift();
 
 		// Update data
 		this.ping = Math.min.apply(null, this._ping_array);
@@ -211,12 +265,11 @@ class Ping{
 		if(fake) this._faked['end'][e.skill.id] = Date.now();
 		else this.jitter = this.calculate_jitter("end", e.skill.id);
 	}
-	
+
 	destructor = () => {
-		if(this._my_info) clearTimeout(this._my_info['timer']);
-		try {
-			this.ping_checker.kill();
-		}catch(e) {}
+		this._stopping = true;
+		if(this._my_info) this.mod.clearTimeout(this._my_info['timer']);
+		this.stop_listener();
 	}
 }
 

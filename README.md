@@ -10,5 +10,6 @@ Measures your ping to the game server for TERA Toolbox. Ping-Remover reads it (`
 This is ballzyxx's copy of **ping** for the Bloodmoon TERA server.
 Original mod by TERA Private Mods (https://gitlab.com/tera-private-mods/ping).
 Changed here: bug fixes made on 2026-12-15 (see the commit history): the measuring no longer stops when another mod blocks a ping answer, the `ping` command is removed when the mod unloads, no "NaN" before the first measurement, no rude chat line.
+Changed here on 2026-12-17: `maxPingCacheSize` keeps exactly that many measurements (a value under 1 no longer makes the ping Infinity), broken measurements are ignored, loading ping while in the game measures at once, its delayed answer to the game is not sent after it unloads; with `usingVPN: false` the output of ConnectionStats.exe is read line by line, and if the program cannot start or stops, ping measures through the game server instead of freezing or crashing.
 The original has no license file.
 Toolbox updates this mod from this repo.
