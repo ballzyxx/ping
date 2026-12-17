@@ -1,0 +1,10 @@
+{
+    "servers": [
+        "https://raw.githubusercontent.com/ballzyxx/ping/main/"
+    ],
+    "disableAutoUpdate": false,
+    "name": "ping",
+    "dependencies": {
+        "library": "https://raw.githubusercontent.com/tera-toolbox-mods/library/master/module.json"
+    }
+}

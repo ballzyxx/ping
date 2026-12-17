@@ -1,0 +1,12 @@
+{
+    "files": {
+        "ConnectionStats.exe": "789da5530a22f5469c15044f537832f978534258a29577ad7117c0adbee5b928",
+        "README.md": "a637857a3d4e2e30cd77c84555488693e43f712982837d4a1f634fbc744daa1a",
+        "config.json": {
+            "overwrite": false,
+            "hash": "b47a64c435c5ef9a818e6bd54f2ad9aaeddf5d02f227b0cae1d6c9567d18b0e8"
+        },
+        "index.js": "2a1bdd7f87414e9a8fb2209efa4d9ffb19f26e9fbb182941cf88f8612363f60f",
+        "module.json": "9f96c6775ac41dbc928b4d67eb99431ec126258e9d8bcfeaf98327b1760c7488"
+    }
+}
